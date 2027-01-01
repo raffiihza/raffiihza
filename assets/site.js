@@ -253,6 +253,38 @@ part('wave', () => {
   document.addEventListener('visibilitychange', () => { if (!document.hidden && seen && !raf) raf = requestAnimationFrame(loop); });
 });
 
+/* ---------- scrolling with a touchpad or a mouse wheel: slower, and it glides ----------
+   Change how scrolling feels here:
+   speed   how far the page goes, as a share of the browser's own distance. Lower is slower, 1 is the browser's speed.
+   follow  milliseconds the page needs to catch up with fingers on a touchpad. Higher is softer, lower is tighter.
+   glide   milliseconds one single notch of a wheel takes to come to rest.
+   Phones, keys, the scrollbar, menu links and visitors who ask for less motion keep the browser's own scrolling. */
+const SCROLL = { speed: .6, follow: 260, glide: 650 };
+part('scroll', () => {
+  const root = document.documentElement; let pos = 0, goal = 0, pace = 0, wrote = 0, last = 0, raf = 0, soft = 1, seen = -1e9, ours = false;
+  const stop = () => { cancelAnimationFrame(raf); raf = 0; };
+  /* a spring without bounce, solved for any frame length, so it feels the same at 60 and 144 Hz */
+  const move = now => {
+    raf = 0; if (Math.abs(scrollY - wrote) > 2) return; /* a link, a key, the scrollbar or a search moved the page: let it */
+    const dt = (last ? clamp(now - last, 0, 50) : 16.7) / 1000, w = 5800 / soft, off = pos - goal, push = (pace + w * off) * dt, fade = Math.exp(-w * dt); last = now;
+    pos = goal + (off + push) * fade; pace = (pace - w * push) * fade; if (Math.abs(pos - goal) < .5 && Math.abs(pace) < 10) pos = goal;
+    scrollTo({ top: pos, behavior: 'instant' }); wrote = scrollY; if (pos !== goal) raf = requestAnimationFrame(move);
+  };
+  addEventListener('wheel', e => {
+    const unit = [1, 100 / 3, innerHeight * .9][e.deltaMode], x = Math.abs(e.deltaX * unit), y = Math.abs(e.deltaY * unit), gap = e.timeStamp - seen; seen = e.timeStamp; if (gap > 200) ours = false;
+    /* sideways swipes belong to the picture rows and to the browser's back gesture; pinch and Ctrl belong to zoom */
+    const sideways = x > 3 && (ours ? x > y * 2 && e.target.closest?.('.track,.rail') : x > y);
+    if (sideways || !e.cancelable || e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey || calm.matches || window.visualViewport?.scale > 1.01 || $('dialog[open]')) { ours = false; return stop(); }
+    e.preventDefault(); const first = !ours, by = e.deltaY * unit * SCROLL.speed; ours = true;
+    if (!raf) { pos = goal = wrote = scrollY; pace = last = 0; } else if ((goal - pos) * by < 0 && Math.abs(by) > 2) { goal = pos; pace = 0; } /* turning round answers at once */
+    goal = clamp(goal + by, 0, root.scrollHeight - root.clientHeight);
+    /* a touchpad sends many small steps close together and brings its own momentum, so the page only follows; far apart steps need the longer glide */
+    const want = first ? (y > 50 ? SCROLL.glide : SCROLL.follow) : mix(SCROLL.follow, SCROLL.glide, clamp((gap - 16) / 100)); soft = first || !raf ? want : mix(soft, want, .3);
+    if (goal !== pos) raf ||= requestAnimationFrame(move);
+  }, { passive: false });
+  ['keydown', 'pointerdown', 'touchstart', 'hashchange'].forEach(n => addEventListener(n, stop, { passive: true }));
+});
+
 /* ---------- things settle into place once, when they come into view, and then cost nothing ---------- */
 part('motion', () => {
   const dots = $$('.brand circle'), root = document.documentElement; let end = 1, lit = -1, asked = false;
